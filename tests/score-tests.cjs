@@ -53,6 +53,15 @@ test("every score loads and produces sound", () => {
   }
 });
 
+test("a diminuendo never fades a note to silence", () => {
+  for (const { piece, name, abc } of views) {
+    const tune = ABCJS.parseOnly(app.alignSystems(abc))[0];
+    app.keepAudible(tune);
+    const quiet = tune.setUpAudio({}).tracks.flat().filter((e) => e.cmd === "note" && !(e.volume >= 20));
+    assert.equal(quiet.length, 0, `${piece.id} (${name}): ${quiet.length} notes can't be heard`);
+  }
+});
+
 test("every voice in a score has the same number of bars", () => {
   warnings.length = 0;
   for (const { abc } of views) app.alignSystems(abc);
