@@ -105,6 +105,22 @@ function applyDefaultTempo(tune, piece) {
   tune.metaText.tempo = Object.assign({}, tempo, { bpm: piece.qpm, duration: [1 / 4] });
 }
 
+// abcjs takes a fixed step off the volume at each diminuendo, so one that starts
+// from p ends at or near 0, and the notes after it stay silent until the next
+// dynamic mark. Let nothing sound quieter than abcjs's own ppp.
+const QUIETEST = 20;
+function keepAudible(tune) {
+  if (!tune) return;
+  const sequence = tune.setUpAudio;
+  tune.setUpAudio = function (options) {
+    const audio = sequence.call(this, options);
+    audio.tracks.forEach((track) => track.forEach((event) => {
+      if (event.cmd === "note") event.volume = Math.max(QUIETEST, event.volume);
+    }));
+    return audio;
+  };
+}
+
 // Split one voice's music into bars. A bar runs through its closing barline
 // (`|`, `||`, `|]`, `|:`, `:|`, `::`, `[|`) plus any volta number (`|1`, `:|2`),
 // which is how xml2abc already ends lines. Quoted text, !decorations! and inline
@@ -227,6 +243,7 @@ function renderScore(piece) {
   });
   visualObj = rendered && rendered[0] ? rendered[0] : null;
   applyDefaultTempo(visualObj, piece);
+  keepAudible(visualObj);
 
   // abcjs emits a fixed-pixel width with no viewBox; convert to a fluid,
   // aspect-preserving SVG so it scales to the panel (and on tablets).
