@@ -10,7 +10,11 @@ sounds, then open the whole score, read about the piece, or follow its composer 
 
 - **▶ Hear it** (or <kbd>Space</kbd>) plays the opening bars.
 - **🎹 Whole piece** shows the full score with play, seek and speed controls. The score
-  scrolls to follow the music.
+  scrolls to follow the music, and playback starts without preparing the whole piece first.
+- Click or tap a note, in either view, to play from there.
+- To repeat a passage in **Whole piece**, press **Set start** in its first bar and **Set end**
+  in its last. The marks move out to the bar lines, and the passage repeats at any speed until
+  you press **Clear repeat**, change pieces or go back to the opening bars.
 - **🎲 Another piece** (or <kbd>N</kbd>) picks another at random.
 - **📚 Browse** searches by title or composer and filters by form. <kbd>Esc</kbd> closes it.
 - **More by this composer** opens a related piece, and **← Back** returns to the last one.
@@ -56,6 +60,10 @@ Run these from the repository root. They use only Node.js built-ins.
 
 - `node tests/score-tests.cjs` checks that every score loads and plays, that its voices line
   up, and that licensed scores carry their credit.
+- `node tests/playback-tests.cjs` checks when notes sound, seeking, speed and repeated
+  passages against hand-worked examples.
+- `node tests/highlight-tests.cjs` checks that the notes lit, and the place a clicked note
+  starts, match the sound.
 
 ## Bundled software
 

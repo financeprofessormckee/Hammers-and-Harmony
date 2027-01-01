@@ -18,19 +18,11 @@ vm.runInContext(read("data/pieces.js"), data);
 const PIECES = data.window.PIANO_PIECES;
 const COMPOSERS = data.window.PIANO_COMPOSERS;
 
-// app.js with an empty repertoire and a stand-in page, to reach its functions.
-function loadApp() {
-  const element = () => new Proxy({}, { get: (t, key) => (key in t ? t[key] : () => element()) });
-  const document = { getElementById: element, querySelector: element, createElement: element, addEventListener() {} };
-  const warnings = [];
-  const app = vm.createContext({
-    window: { addEventListener() {} }, document,
-    console: { ...console, warn: (...args) => warnings.push(args) },
-  });
-  vm.runInContext(read("app.js"), app);
-  return { app, warnings };
-}
-const { app, warnings } = loadApp();
+// The functions that prepare a score, with their warnings kept for the bar-count test.
+const warnings = [];
+const layout = vm.createContext({ window: {}, console: { ...console, warn: (...args) => warnings.push(args) } });
+vm.runInContext(read("score-layout.js"), layout);
+const app = layout.window.ScoreLayout;
 
 const views = PIECES.flatMap((piece) => [
   { piece, name: "opening", abc: piece.abc },
@@ -50,15 +42,6 @@ test("every score loads and produces sound", () => {
     app.applyDefaultTempo(tunes[0], piece);
     const { tracks } = tunes[0].setUpAudio({});
     assert.ok(tracks.flat().some((e) => e.cmd === "note"), `${piece.id} (${name}) has no notes`);
-  }
-});
-
-test("a diminuendo never fades a note to silence", () => {
-  for (const { piece, name, abc } of views) {
-    const tune = ABCJS.parseOnly(app.alignSystems(abc))[0];
-    app.keepAudible(tune);
-    const quiet = tune.setUpAudio({}).tracks.flat().filter((e) => e.cmd === "note" && !(e.volume >= 20));
-    assert.equal(quiet.length, 0, `${piece.id} (${name}): ${quiet.length} notes can't be heard`);
   }
 });
 

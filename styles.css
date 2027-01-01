@@ -117,69 +117,24 @@ body {
 }
 .play-note { font-size: 0.82rem; color: var(--ink-soft); }
 
-/* ---- Full-piece audio transport (abcjs SynthController widget) ----
-   abcjs-basic ships no CSS for the inline audio control, so style the pieces it
-   generates to sit on the parchment card. */
+/* ---- Whole-piece player ---- */
 .audio-control { margin-top: 10px; }
-.abcjs-css-warning { display: none; } /* The transport is styled here, not by abcjs-audio.css. */
-.abcjs-inline-audio {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 7px 10px;
-  background: rgba(var(--bg-deep-rgb), 0.06);
-  border: 1px solid var(--paper-edge);
-  border-radius: 9px;
-}
-.abcjs-inline-audio .abcjs-btn {
-  background: var(--metal);
-  border: none;
-  border-radius: 6px;
-  padding: 5px 8px;
-  display: inline-flex;
-  align-items: center;
-  cursor: pointer;
-}
-.abcjs-inline-audio .abcjs-btn:hover { filter: brightness(1.06); }
-.abcjs-inline-audio .abcjs-btn svg { width: 16px; height: 16px; fill: var(--on-metal); }
-/* One icon at a time: play, pause while sounding, a spinner while loading. */
-.abcjs-inline-audio .abcjs-pause-svg,
-.abcjs-inline-audio .abcjs-loading-svg,
-.abcjs-inline-audio .abcjs-pushed .abcjs-play-svg,
-.abcjs-inline-audio .abcjs-loading .abcjs-play-svg,
-.abcjs-inline-audio .abcjs-loading .abcjs-pause-svg { display: none; }
-.abcjs-inline-audio .abcjs-pushed .abcjs-pause-svg,
-.abcjs-inline-audio .abcjs-loading .abcjs-loading-svg { display: inline; }
-.abcjs-tempo-wrapper { gap: 4px; font-size: 0.82rem; color: var(--ink-soft); white-space: nowrap; }
-.abcjs-tempo-wrapper input { width: 4.2em; }
-.abcjs-inline-audio .abcjs-midi-selection { display: inline-flex; }
-.abcjs-midi-progress-background {
-  flex: 1;
-  height: 8px;
-  min-width: 80px;
-  background: rgba(var(--bg-deep-rgb), 0.16);
-  border-radius: 4px;
-  position: relative;
-  cursor: pointer;
-}
-.abcjs-midi-progress-indicator {
-  position: absolute;
-  top: -3px;
-  width: 14px;
-  height: 14px;
-  margin-left: -7px;
-  background: var(--metal);
-  border: 1px solid var(--metal-edge);
-  border-radius: 50%;
-}
-.abcjs-midi-clock {
-  font-size: 0.82rem;
-  color: var(--ink-soft);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-.abcjs-midi-loop, .abcjs-midi-reset, .abcjs-midi-start, .abcjs-tempo-wrapper { display: inline-flex; align-items: center; }
-.abcjs-inline-audio .abcjs-loop-selected { outline: 2px solid var(--metal); }
+.full-transport, .full-repeat { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; color: var(--ink-ghost); }
+.full-repeat { margin-top: 4px; }
+.full-transport input[type="range"] { flex: 1; min-width: 90px; accent-color: var(--metal-edge); }
+.full-transport input[type="number"] { width: 64px; }
+.full-transport label, .full-clock, .full-status, .full-marks, .full-notice { font-size: 0.82rem; }
+.full-clock, .full-marks { font-variant-numeric: tabular-nums; }
+.full-status, .full-notice { flex-basis: 100%; min-height: 1.3em; }
+.full-transport :focus-visible,
+.full-repeat :focus-visible { outline: 2px solid var(--metal-edge); outline-offset: 3px; }
+@media (pointer: coarse) { .full-repeat button { min-height: 44px; } }
+
+/* ---- Click a note to play from there ---- */
+.score-clickable { cursor: pointer; }
+.score-clickable .abcjs-notehead { pointer-events: bounding-box; }
+#score .abcjs-ledger { pointer-events: none; }
+.score-clickable:hover { color: var(--metal-edge); }
 
 /* ---- Buttons ---- */
 button {
@@ -344,6 +299,7 @@ button.primary:hover { filter: brightness(1.06); }
 .draft-note { font-style: italic; }
 /* the <kbd> chips' tint lowers their contrast, so the hint needs more than 0.62 */
 .hint { opacity: 0.75; }
+.score-play-hint { text-align: center; color: var(--ink); }
 kbd {
   background: rgba(255, 255, 255, 0.12);
   border-radius: 4px;
@@ -353,6 +309,5 @@ kbd {
 }
 
 @media (max-width: 480px) {
-  .abcjs-inline-audio { flex-wrap: wrap; }
   .meta-label { flex-basis: 92px; }
 }

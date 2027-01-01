@@ -64,11 +64,12 @@ const browseCloseBtn = document.getElementById("browse-close-btn");
 let current = null;      // the piece on screen
 let visualObj = null;    // abcjs render result, reused for playback + timing
 let synth = null;        // active CreateSynth instance, if any (incipit mode)
-let synthControl = null; // abcjs SynthController widget, if any (full-piece mode)
+let synthControl = null; // rolling full-piece player, if any
 let audioCtx = null;     // shared AudioContext, created on first play
 let timer = null;        // abcjs TimingCallbacks, drives the note highlight
 let mode = "incipit";    // "incipit" (opening bars) | "full" (whole piece, if abcFull)
 let followLine = -1;     // score system the whole-piece view last scrolled to
+let playGeneration = 0;  // obsolete incipit preparations must never start
 const backStack = [];    // ids the user has visited (powers ← Back)
 
 // abcjs 6.x ships NO bundled soundfont -- omitting soundFontUrl just makes it fetch
@@ -93,134 +94,7 @@ function anchor(href, text) {
 
 /* ---- Notation render (abcjs) --------------------------------------------- */
 
-// Playback tempo. Most scores carry no numeric Q:, so abcjs would fall back to
-// 180 beats a minute. piece.qpm (quarter notes a minute, from the .ly's \tempo
-// or \midi block) is set on the rendered tune AFTER engraving, so the printed
-// score is unchanged; abcjs converts it to the meter's beat (half in 2/2,
-// dotted quarter in 6/8) for the synth, the note highlight and the transport.
-function applyDefaultTempo(tune, piece) {
-  if (!tune || !piece.qpm) return;
-  const tempo = tune.metaText.tempo || {};
-  if (tempo.bpm) return;  // a numeric Q: in the score wins
-  tune.metaText.tempo = Object.assign({}, tempo, { bpm: piece.qpm, duration: [1 / 4] });
-}
-
-// abcjs takes a fixed step off the volume at each diminuendo, so one that starts
-// from p ends at or near 0, and the notes after it stay silent until the next
-// dynamic mark. Let nothing sound quieter than abcjs's own ppp.
-const QUIETEST = 20;
-function keepAudible(tune) {
-  if (!tune) return;
-  const sequence = tune.setUpAudio;
-  tune.setUpAudio = function (options) {
-    const audio = sequence.call(this, options);
-    audio.tracks.forEach((track) => track.forEach((event) => {
-      if (event.cmd === "note") event.volume = Math.max(QUIETEST, event.volume);
-    }));
-    return audio;
-  };
-}
-
-// Split one voice's music into bars. A bar runs through its closing barline
-// (`|`, `||`, `|]`, `|:`, `:|`, `::`, `[|`) plus any volta number (`|1`, `:|2`),
-// which is how xml2abc already ends lines. Quoted text, !decorations! and inline
-// [X:...] fields are skipped so a `|` or `:` inside them can't end a bar. A
-// "bar" holding nothing but space (`:| |:`) folds into the one before it.
-function splitBars(music) {
-  const bars = [];
-  let start = 0, i = 0;
-  const n = music.length;
-  while (i < n) {
-    const c = music[i];
-    if (c === '"' || c === "!") {
-      const close = music.indexOf(c, i + 1);
-      i = close < 0 ? n : close + 1;
-      continue;
-    }
-    if (c === "[" && /[A-Za-z]:/.test(music.substr(i + 1, 2))) {
-      const close = music.indexOf("]", i);
-      i = close < 0 ? n : close + 1;
-      continue;
-    }
-    const isBar = c === "|" || (c === ":" && (music[i + 1] === ":" || music[i + 1] === "|"))
-      || (c === "[" && music[i + 1] === "|");
-    if (!isBar) { i++; continue; }
-    let j = i;
-    while (j < n && ("|:]".includes(music[j]) || (music[j] === "[" && music[j + 1] === "|"))) j++;
-    const volta = /^\[?[0-9][0-9,\-]*/.exec(music.slice(j));
-    if (volta) j += volta[0].length;
-    const text = music.slice(start, j);
-    if (bars.length && !/[^\s|:\[\]0-9,\-]/.test(music.slice(start, i))) bars[bars.length - 1] += text;
-    else bars.push(text);
-    start = i = j;
-  }
-  const tail = music.slice(start);
-  if (/\S/.test(tail)) bars.push(tail);
-  else if (bars.length) bars[bars.length - 1] += tail;
-  return bars;
-}
-
-// The converter wraps each voice's source lines on its own, but abcjs builds
-// system k from line k of EVERY voice, and assigns audio tracks by voice position
-// within a system. Mismatched breaks therefore stack bars that don't belong
-// together and splice one voice's notes into another's track: scrambled sound,
-// and a highlight that jumps around. Re-break every voice at the same bars, with
-// a line width near the converter's own (the median source line length).
-function alignSystems(abc) {
-  const lines = abc.split("\n");
-  const k = lines.findIndex((l) => /^K:/.test(l));
-  if (k < 0) return abc;
-  const head = lines.slice(0, k + 1);
-  const voices = [];            // { label, music } in order of first body
-  const byId = {};
-  const widths = [];
-  let cur = null;
-  for (const line of lines.slice(k + 1)) {
-    const v = /^V:\s*(\S+)/.exec(line);
-    if (v) { cur = { id: v[1], label: line }; continue; }
-    const music = line.replace(/\s*%(?!%).*$/, "");
-    if (!cur || !music.trim()) {
-      if (!cur && line.trim()) return abc;   // single-voice body: nothing to align
-      continue;
-    }
-    if (!byId[cur.id]) {
-      byId[cur.id] = { label: cur.label, music: "" };
-      voices.push(byId[cur.id]);
-    }
-    byId[cur.id].music += " " + music.trim();
-    widths.push(music.trim().length);
-  }
-  if (voices.length < 2) return abc;
-  // V: lines with no body (the clef declarations) stay in the header.
-  const declared = lines.slice(k + 1).filter((l) => /^V:/.test(l) && !voices.some((v) => v.label === l));
-  const barSets = voices.map((v) => splitBars(v.music));
-  const count = barSets[0].length;
-  if (barSets.some((b) => b.length !== count)) {
-    console.warn("alignSystems: voices have different bar counts, leaving line breaks as they are",
-      barSets.map((b) => b.length));
-    return abc;
-  }
-  widths.sort((a, b) => a - b);
-  const budget = widths[Math.floor(widths.length / 2)] || 80;
-  const measure = (bar) => bar.replace(/!.*?!|".*?"/g, "").trim().length;
-  const breaks = [];            // bar index each system starts at
-  let width = 0;
-  for (let b = 0; b < count; b++) {
-    const w = Math.max(...barSets.map((bars) => measure(bars[b])));
-    if (b === 0 || width + w > budget) { breaks.push(b); width = 0; }
-    width += w;
-  }
-  breaks.push(count);
-  const out = head.concat(declared);
-  voices.forEach((v, vi) => {
-    out.push(v.label);
-    for (let s = 0; s + 1 < breaks.length; s++) {
-      const text = barSets[vi].slice(breaks[s], breaks[s + 1]).join("").trim();
-      out.push(` ${text} %${breaks[s + 1]}`);
-    }
-  });
-  return out.join("\n");
-}
+const { alignSystems, applyDefaultTempo } = window.ScoreLayout;
 
 function renderScore(piece) {
   scoreEl.innerHTML = "";
@@ -237,13 +111,22 @@ function renderScore(piece) {
   // abcjs applies it as a CSS transform that pushed the score past the card edge.
   const rendered = window.ABCJS.renderAbc(scoreEl, abc, {
     staffwidth: 620,
-    add_classes: true,   // notes get classes so TimingCallbacks can highlight them
+    add_classes: true,   // notes get classes so playback can highlight them
+    selectTypes: false,  // playback owns highlighting; suppress abcjs's red selection
     paddingtop: 6,
     paddingbottom: 6,
   });
   visualObj = rendered && rendered[0] ? rendered[0] : null;
   applyDefaultTempo(visualObj, piece);
-  keepAudible(visualObj);
+  visualObj = window.Playback.prepare(visualObj);
+  // Each printed note remembers when it sounds, so a click can start there.
+  if (visualObj) window.Playback.noteStarts(visualObj).forEach(({ el, seconds }) => {
+    (el.abselem && el.abselem.elemset || []).forEach((group) => {
+      if (!group || !group.classList || !group.classList.contains("abcjs-note")) return;
+      group.classList.add("score-clickable");
+      group.dataset.playSeconds = seconds;
+    });
+  });
 
   // abcjs emits a fixed-pixel width with no viewBox; convert to a fluid,
   // aspect-preserving SVG so it scales to the panel (and on tablets).
@@ -364,6 +247,7 @@ function show(piece, { pushHistory = false, replaceUrl = true, focusTitle = fals
   backBtn.hidden = backStack.length === 0;
 
   stopPlayback();
+  if (synthControl) synthControl.destroy();
   current = piece;
 
   // Every piece opens on its incipit; tear down any full-piece audio widget first.
@@ -493,6 +377,16 @@ function clearHighlight() {
     .forEach((el) => el.classList.remove("note-playing"));
 }
 
+// The one follow-along step, shared by both playback paths. `ev` is null at the
+// end of the tune.
+function highlightEvent(ev) {
+  clearHighlight();
+  if (!ev) return;
+  (ev.elements || []).forEach((set) =>
+    (set || []).forEach((el) => el.classList && el.classList.add("note-playing")));
+  followSystem(ev);
+}
+
 // Whole-piece view: when playback moves to a new system, scroll the card so that
 // system sits at the top. Only on a system change, so the user can still scroll
 // by hand between them; a repeat or a seek-bar jump scrolls back as it should.
@@ -511,6 +405,8 @@ function followSystem(ev) {
 }
 
 function stopPlayback() {
+  ++playGeneration;
+  playBtn.disabled = false;
   followLine = -1;
   if (timer) { try { timer.stop(); } catch (_) {} timer = null; }
   if (synth) { try { synth.stop(); } catch (_) {} synth = null; }
@@ -518,55 +414,61 @@ function stopPlayback() {
   clearHighlight();
 }
 
-async function play() {
+async function play(startSeconds = 0) {
   if (!visualObj) return;
   if (!window.ABCJS.synth.supportsAudio()) {
     playNote.textContent = "Audio isn't supported in this browser.";
     return;
   }
   stopPlayback();
+  const generation = playGeneration, tune = visualObj;
   playBtn.disabled = true;
   playNote.textContent = "loading sound…";
   try {
     // Create/resume the audio context inside the click gesture (autoplay policy).
     if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
     if (audioCtx.state === "suspended") await audioCtx.resume();
+    if (generation !== playGeneration) return;
 
-    synth = new window.ABCJS.synth.CreateSynth();
-    await synth.init({ audioContext: audioCtx, visualObj, options: { soundFontUrl: SOUND_FONT_URL } });
-    await synth.prime();
+    const prepared = new window.ABCJS.synth.CreateSynth();
+    const status = await prepared.init({ audioContext: audioCtx, visualObj: tune, options: { soundFontUrl: SOUND_FONT_URL } });
+    if (generation !== playGeneration) return;
+    if (status.error && status.error.length) throw new Error("An instrument sample could not be loaded. Check your connection and try again.");
+    await prepared.prime();
+    if (generation !== playGeneration) return;
+    synth = prepared;
 
-    // Drive the note highlight off the same visualObj, started with the audio so
-    // the two stay aligned. eventCallback fires per note; null fires at the end.
-    timer = new window.ABCJS.TimingCallbacks(visualObj, {
-      eventCallback: (ev) => {
-        clearHighlight();
-        if (!ev) return;            // end of tune
-        (ev.elements || []).forEach((set) =>
-          (set || []).forEach((el) => el.classList && el.classList.add("note-playing")));
-      },
+    // Drive the note highlight off the same score, started with the audio so the
+    // two stay aligned. The callback gets each event, then null at the end.
+    const events = window.FullPlayback.timing(tune, tune.setUpAudio({}).tempo);
+    timer = window.FullPlayback.follow(tune, events, (ev) => {
+      highlightEvent(ev);
+      if (!ev) playNote.textContent = "";
     });
+    synth.seek(startSeconds, "seconds");
     synth.start();
-    timer.start();
+    timer.start(startSeconds, "seconds");
+    highlightEvent(events.filter((ev) => ev.milliseconds <= startSeconds * 1000 + 0.001).at(-1));
     playNote.textContent = "playing (grand-piano voicing)";
   } catch (err) {
+    if (generation !== playGeneration) return;
     console.error("Playback failed:", err);
     const detail = err && (err.message || err.status) ? (err.message || err.status) : String(err);
     playNote.textContent = `Couldn't play: ${detail}`;
     stopPlayback();
   } finally {
-    playBtn.disabled = false;
+    if (generation === playGeneration) playBtn.disabled = false;
   }
 }
 
 /* ---- Full-piece mode ----------------------------------------------------- */
 
 // Switch between the opening-bars incipit and the whole-score view. Re-renders the
-// score, then swaps the lightweight "Hear it" button (incipit) for abcjs's built-in
-// audio transport with a seek bar (full piece — it can run for minutes).
-async function setMode(next) {
+// score, then swaps "Hear it" for the rolling player's whole-piece transport.
+function setMode(next) {
   if (!current) return;
   stopPlayback();
+  if (synthControl) synthControl.destroy();
   mode = next === "full" && current.abcFull ? "full" : "incipit";
   const full = mode === "full";
 
@@ -580,23 +482,10 @@ async function setMode(next) {
   audioControlEl.innerHTML = "";
   synthControl = null;
 
-  if (full) await buildSynthControl();
+  if (full) buildSynthControl();
 }
 
-// Follow-along cursor for the SynthController — same highlight scheme as play().
-const fullCursor = {
-  onStart() { clearHighlight(); followLine = -1; },
-  onEvent(ev) {
-    clearHighlight();
-    if (!ev) return;
-    (ev.elements || []).forEach((set) =>
-      (set || []).forEach((el) => el.classList && el.classList.add("note-playing")));
-    followSystem(ev);
-  },
-  onFinished() { clearHighlight(); },
-};
-
-async function buildSynthControl() {
+function buildSynthControl() {
   if (!visualObj) return;
   if (!window.ABCJS.synth.supportsAudio()) {
     audioControlEl.textContent = "Audio isn't supported in this browser.";
@@ -604,19 +493,11 @@ async function buildSynthControl() {
   }
   try {
     if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-    synthControl = new window.ABCJS.synth.SynthController();
-    synthControl.load(audioControlEl, fullCursor, {
-      displayPlay: true,
-      displayProgress: true,
-      displayClock: true,
-      displayWarp: true,
+    synthControl = new window.FullPlayback.Player(visualObj, audioCtx, SOUND_FONT_URL, {
+      onEvent: highlightEvent,
+      onFinished: clearHighlight,
     });
-    // setTune primes the whole piece into a buffer (can take a moment for a long
-    // score); the widget's own play button starts it, inside the user gesture.
-    await synthControl.setTune(visualObj, false, {
-      audioContext: audioCtx,
-      soundFontUrl: SOUND_FONT_URL,
-    });
+    window.FullPlayback.mount(audioControlEl, synthControl);
   } catch (err) {
     console.error("Full-piece audio failed:", err);
     const detail = err && (err.message || err.status) ? (err.message || err.status) : String(err);
@@ -626,7 +507,14 @@ async function buildSynthControl() {
 
 /* ---- Events -------------------------------------------------------------- */
 
-playBtn.addEventListener("click", play);
+playBtn.addEventListener("click", () => play());
+scoreEl.addEventListener("click", (event) => {
+  const group = event.target.closest(".score-clickable");
+  if (!group) return;
+  const seconds = Number(group.dataset.playSeconds);
+  if (mode === "full") { if (synthControl) synthControl.playFrom(seconds); }
+  else play(seconds);
+});
 modeToggle.addEventListener("click", () => setMode(mode === "full" ? "incipit" : "full"));
 nextBtn.addEventListener("click", pickRandom);
 backBtn.addEventListener("click", goBack);
@@ -642,7 +530,7 @@ document.addEventListener("keydown", (e) => {
   if (typing) return;
   // Space belongs to a focused button, including the whole-piece transport's.
   if (e.key === " " && document.activeElement.closest("button")) return;
-  // In full-piece mode the abcjs transport owns playback (its own play/pause
+  // In full-piece mode the rolling transport owns playback (its own play/pause
   // button); Space only drives the lightweight incipit player.
   if (e.key === " ") { e.preventDefault(); if (mode !== "full") play(); }
   else if (e.key === "n" || e.key === "N") { pickRandom(); }
