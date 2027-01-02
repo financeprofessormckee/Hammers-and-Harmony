@@ -5,6 +5,9 @@
  *
  *   id          kebab-case, stable -- it is the ?piece=<id> deep link
  *   title       display title
+ *   lang        (optional) a phrase in the title that isn't English, so that screen
+ *               readers pronounce it: { code: "fr", text: "La Candeur" }. Leave out
+ *               names and musical terms (Menuet, Sinfonia, Praeludium)
  *   composerId  key into window.PIANO_COMPOSERS (data/composers.js)
  *   catalog     opus / BWV number, or "" when the work has none
  *   key, year   display strings, not parsed
@@ -124,6 +127,7 @@ window.PIANO_PIECES = [
   {
     id: "burgmuller-la-candeur-op-100-no-1",
     title: "La Candeur, Op. 100 No. 1",
+    lang: { code: "fr", text: "La Candeur" },
     composerId: "burgmuller",
     catalog: "Op. 100 No. 1", key: "C major", year: "1851", qpm: 152,
     genre: "Etude", tags: ["romantic", "teaching-piece", "character-piece"],
@@ -137,6 +141,7 @@ window.PIANO_PIECES = [
   {
     id: "burgmuller-arabesque-op-100-no-2",
     title: "L'Arabesque, Op. 100 No. 2",
+    lang: { code: "fr", text: "L'Arabesque" },
     composerId: "burgmuller",
     catalog: "Op. 100 No. 2", key: "A minor", year: "1851", qpm: 152,
     genre: "Etude", tags: ["romantic", "teaching-piece", "character-piece"],
@@ -163,6 +168,7 @@ window.PIANO_PIECES = [
   {
     id: "burgmuller-douce-plainte-op-100-no-16",
     title: "Douce Plainte, Op. 100 No. 16",
+    lang: { code: "fr", text: "Douce Plainte" },
     composerId: "burgmuller",
     catalog: "Op. 100 No. 16", key: "G minor", year: "1851", qpm: 126,
     genre: "Etude", tags: ["romantic", "teaching-piece", "character-piece", "minor-key"],
